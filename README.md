@@ -9,3 +9,19 @@ provides the HTTPS certificate for the subdomain.
 - DNS: a CNAME record from `modcraft` to `wmutschl.github.io`.
 
 If the website moves, replace the address in all HTML files and in this one.
+
+## Outage check
+
+[`.github/workflows/outage-check.yml`](.github/workflows/outage-check.yml) opens the short
+address twice an hour like a visitor, follows it to the website and asks there whether the
+model generator is running. If that fails for about five minutes, GitHub e-mails the person
+who created the schedule, and the page of the run says what does not work. The check takes the
+website's address from `index.html`, so it needs no change if the website moves.
+
+- Test the e-mail: on the
+  [page of the check](https://github.com/wmutschl/modcraft.mutschler.eu/actions/workflows/outage-check.yml),
+  choose *Run workflow* and tick *Fail on purpose*. If nothing arrives, look under *Actions* in
+  [GitHub's notification settings](https://github.com/settings/notifications).
+- GitHub switches the schedule off after 60 days without a change in this repository. *Enable
+  workflow* on the same page switches it on again; the e-mails then go to whoever did that.
+- Before a longer planned downtime, switch it off there with *Disable workflow*.

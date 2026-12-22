@@ -1,0 +1,73 @@
+# Opens modCraft the way a visitor does, twice an hour, and fails if that does not work
+# for about five minutes. GitHub then e-mails the person who created this schedule.
+# How to test the e-mail, and when GitHub switches the schedule off: see README.md.
+name: modCraft outage check
+run-name: ${{ inputs.test_email && 'Test of the e-mail (fails on purpose)' || 'Outage check' }}
+
+on:
+  schedule:
+    - cron: "13,43 * * * *" # not at the full hour, when GitHub delays or drops scheduled runs
+  workflow_dispatch:
+    inputs:
+      test_email:
+        description: Fail on purpose, to test whether GitHub's e-mail arrives
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: Is modCraft reachable?
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fail on purpose to test the e-mail
+        if: inputs.test_email
+        run: |
+          echo "::error title=Only a test::This run failed on purpose to test the e-mail. modCraft was not checked."
+          exit 1
+
+      - name: Open modCraft like a visitor
+        run: |
+          start=https://modcraft.mutschler.eu/
+          attempts=6 # one a minute: an update takes the website offline for less than that
+          pause=60
+
+          # Sets $problem to what does not work, or leaves it empty.
+          look() {
+            problem=
+            page=$(curl -sS -m 20 --fail "$start" 2>&1) || {
+              problem="The short address $start does not open, so GitHub Pages or the DNS entry has a problem ($page)."; return; }
+            # The forwarding page is the only place that names the website's address.
+            site=$(printf '%s\n' "$page" | sed -nE 's/.*location\.replace\("(https:\/\/[^"\/]+)".*/\1/p' | head -n 1)
+            [ -n "$site" ] || {
+              problem="$start opens, but it no longer forwards to modCraft."; return; }
+
+            front=$(curl -sS -m 20 -w '\n%{http_code}' "$site/" 2>&1) || {
+              problem="modCraft cannot be reached at $site ($(printf '%s' "$front" | head -n 1)). Is the Mac mini on, is OrbStack running, is the container modcraft-tailscale up?"; return; }
+            code=$(printf '%s' "$front" | tail -n 1)
+            [ "$code" = 200 ] || {
+              problem="$site answers with status $code instead of modCraft's start page."; return; }
+            case $front in *modCraft*) ;; *)
+              problem="$site answers, but not with modCraft's start page."; return ;; esac
+
+            health=$(curl -sS -m 20 --fail "$site/api/health" 2>&1) || {
+              problem="modCraft's start page opens, but the program behind it does not answer ($health)."; return; }
+            [ "$(printf '%s' "$health" | jq -r '.status' 2>/dev/null)" = ok ] || {
+              problem="modCraft's start page opens, but the program behind it reports a problem: $(printf '%s' "$health" | tr -cd '[:print:]' | cut -c 1-200)"; return; }
+            [ "$(printf '%s' "$health" | jq -r '.workerAlive')" = true ] || {
+              problem="modCraft is online, but its model generator is not running, so nobody can get a model."; return; }
+          }
+
+          for attempt in $(seq 1 "$attempts"); do
+            look
+            if [ -z "$problem" ]; then
+              echo "modCraft is online: $start forwards to $site, the start page opens and the model generator is running."
+              exit 0
+            fi
+            echo "$(date -u '+%H:%M:%S') UTC, attempt $attempt of $attempts: $problem"
+            [ "$attempt" -eq "$attempts" ] || sleep "$pause"
+          done
+          echo "::error title=modCraft does not work right now::$problem"
+          exit 1
